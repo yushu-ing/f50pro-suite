@@ -6,25 +6,49 @@ struct ProWorkspaceView: View {
     @Bindable var store: F50Store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    // Each native Tab keeps its own content even while another tab is selected.
+    var tab: ProTab? = nil
+
+    @ViewBuilder
+    private var activeTabContent: some View {
+        switch tab ?? store.activeProTab {
+        case .overview:
+            ProOverviewTab(store: store)
+        case .proxy:
+            ProProxyTab(store: store)
+        case .network:
+            ProNetworkTab(store: store)
+        case .sms:
+            ProSMSTab(store: store)
+        case .system:
+            ProSystemTab(store: store)
+        }
+    }
+
     var body: some View {
-        Group {
-            switch store.activeProTab {
-            case .overview:
-                ProOverviewTab(store: store)
-            case .proxy:
-                ProProxyTab(store: store)
-            case .network:
-                ProNetworkTab(store: store)
-            case .sms:
-                ProSMSTab(store: store)
-            case .system:
-                ProSystemTab(store: store)
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            DuoWorkspace(store: store) {
+                activeTabContent
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+            .animation(.snappy(duration: 0.24), value: tab ?? store.activeProTab)
+        } else {
+            legacyContent
+        }
+        #else
+        legacyContent
+        #endif
+    }
+
+    private var legacyContent: some View {
+        Group {
+            activeTabContent
         }
         .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
         .frame(maxWidth: .infinity)
         .transition(.opacity.combined(with: .scale(scale: 0.985)))
-        .animation(.snappy(duration: 0.24), value: store.activeProTab)
+        .animation(.snappy(duration: 0.24), value: tab ?? store.activeProTab)
     }
 }
 
@@ -1187,6 +1211,158 @@ struct SuiteUpdateCardView: View {
                 .foregroundStyle(isActive ? Color.white : Color.primary)
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - iPhone Duo Companion Pane (secondary half of the split arrangement)
+
+struct ProDuoCompanionView: View {
+    @Bindable var store: F50Store
+
+    private var isLive: Bool { store.connectionState.isLiveOrDemo }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader("快捷操作", trailing: store.snapshot.deviceProfile.shortName)
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.accentColor.opacity(0.16))
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "rectangle.split.2x1.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.connectedBadgeText)
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                        Text(store.routerHost)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Circle()
+                        .fill(store.connectionState.dotColor)
+                        .frame(width: 9, height: 9)
+                }
+            }
+            .padding(14)
+            .liquidGlassRounded(22)
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader("实时状态", trailing: isLive ? store.snapshot.networkType : "离线")
+                HStack(spacing: 8) {
+                    companionMetric("下行", isLive ? DeviceSnapshot.formatSpeed(store.snapshot.downBps) : "—", .primary)
+                    companionMetric(
+                        "5G 信号",
+                        (isLive && store.snapshot.cellularOnline) ? String(format: "%.0f dBm", store.snapshot.rsrp) : "—",
+                        isLive ? store.snapshot.signalQualityColor : .secondary
+                    )
+                    companionMetric("已连设备", isLive ? "\(store.snapshot.apClients.count) 台" : "—", .primary)
+                }
+                if isLive {
+                    Text("\(store.snapshot.networkType) · \(store.snapshot.operatorName) · \(store.snapshot.band) \(store.snapshot.bandwidthMHz) MHz")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(14)
+            .liquidGlassRounded(22)
+
+            LiquidGlassContainer(spacing: 10) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    FeatureToggleTile(
+                        icon: "shield.lefthalf.filled",
+                        tint: .purple,
+                        title: "一键代理",
+                        subtitle: isLive ? (store.snapshot.openClashRunning ? "已开启" : "已关闭") : "等待重连",
+                        isOn: isLive && store.snapshot.openClashRunning,
+                        isBusy: store.isTogglingProxy
+                    ) {
+                        Task { await store.toggleOpenClash() }
+                    }
+
+                    FeatureActionTile(
+                        icon: "globe.asia.australia.fill",
+                        tint: .blue,
+                        title: "地区节点",
+                        subtitle: store.activeNodeLiveSubtitle
+                    ) {
+                        store.hapticSelectionTrigger += 1
+                        store.showProxySheet = true
+                        Task { await store.refreshProxies() }
+                    }
+
+                    FeatureActionTile(
+                        icon: "qrcode",
+                        tint: .orange,
+                        title: "热点分享",
+                        subtitle: "亮码连 Wi-Fi"
+                    ) {
+                        store.hapticSelectionTrigger += 1
+                        store.showQuickToolsSheet = true
+                    }
+
+                    FeatureActionTile(
+                        icon: "stethoscope",
+                        tint: .green,
+                        title: "网络体检",
+                        subtitle: "一键排查自愈"
+                    ) {
+                        store.hapticSelectionTrigger += 1
+                        store.showDiagnosticsSheet = true
+                    }
+                }
+            }
+
+            VStack(spacing: 8) {
+                Button {
+                    store.openWebAdmin()
+                } label: {
+                    Label("打开网页端后台", systemImage: "safari.fill")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .liquidGlassCapsule(interactive: true)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.hapticSelectionTrigger += 1
+                    store.showManualSheet = true
+                } label: {
+                    Label("随身说明书", systemImage: "book.closed.fill")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .liquidGlassCapsule(interactive: true)
+                }
+                .buttonStyle(.plain)
+            }
+
+        }
+    }
+
+    private func companionMetric(_ label: String, _ value: String, _ tint: Color) -> some View {
+        VStack(spacing: 3) {
+            Text(value)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 9)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity)
+        .background(GlassWell(cornerRadius: 12) { Color.clear })
     }
 }
 

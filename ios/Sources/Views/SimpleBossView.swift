@@ -8,9 +8,22 @@ struct SimpleBossView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    private var gridColumns: [GridItem] {
-        let count = (horizontalSizeClass == .regular || verticalSizeClass == .compact) ? 4 : 2
-        return Array(repeating: GridItem(.flexible(), spacing: 10), count: count)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    // Measure each pane independently. A hidden secondary can be laid out
+    // simultaneously with the primary during rotation or folding.
+    private struct ControlsGrid<Content: View>: View {
+        let largeText: Bool
+        @ViewBuilder var content: () -> Content
+        @State private var width: CGFloat = 0
+
+        var body: some View {
+            let count = largeText || (width > 0 && width < 320) ? 1 : (width >= 620 ? 4 : 2)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: count), spacing: 10) {
+                content()
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        }
     }
 
     private var activeNodeName: String {
@@ -39,10 +52,87 @@ struct SimpleBossView: View {
         }
     }
 
+    @State private var secondaryBuilt = false
+    @State private var primaryWidth: CGFloat = 0
+    @State private var totalWidth: CGFloat = 0
+
+    /// True only when the secondary column is actually beside the primary.
+    /// On the cover screen the system still builds the secondary at the full
+    /// arrangement width, so width comparison is required in addition to onAppear.
+    private var besideShowing: Bool {
+        secondaryBuilt && primaryWidth > 0 && primaryWidth < totalWidth - 1
+    }
+
     var body: some View {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            ArrangementView {
+                primaryColumn
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { primaryWidth = $0 }
+            } secondary: {
+                secondaryColumn
+                    .onAppear { secondaryBuilt = true }
+                    .onDisappear { secondaryBuilt = false }
+            }
+            .arrangementViewStyle(.split.axes(.horizontal))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { totalWidth = $0 }
+        } else {
+            legacySingleColumnLayout
+        }
+        #else
+        legacySingleColumnLayout
+        #endif
+    }
+
+    /// Primary column: the digital twin and live status. When the split is not
+    /// available (cover screen or upright open), the controls fall back here so
+    /// no content lives exclusively in the secondary.
+    private var primaryColumn: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 18) {
-                // Hero Device Stage (F50 Pro Digital Twin vs Adaptive OpenWrt / ZTE Router Card)
+                heroSection
+                if !besideShowing {
+                    controlsSection
+                    Spacer().frame(height: 82)
+                }
+            }
+            .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, besideShowing ? 36 : 0)
+        }
+    }
+
+    /// Supporting column: the control-center grid and quick actions.
+    private var secondaryColumn: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 18) {
+                controlsSection
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 96)
+        }
+    }
+
+    private var legacySingleColumnLayout: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 18) {
+                heroSection
+                controlsSection
+                Spacer().frame(height: 82)
+            }
+            .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+        }
+    }
+
+    @ViewBuilder
+    private var heroSection: some View {
                 VStack(spacing: 14) {
                     if store.snapshot.deviceProfile == .f50Pro {
                         F50DeviceTwinView(
@@ -147,7 +237,6 @@ struct SimpleBossView: View {
                     .padding(.horizontal, 8)
                     .liquidGlassRounded(20)
                 }
-
                 // Reconnecting / First-time Disconnected Action Strip
                 if store.connectionState == .reconnecting {
                     Button {
@@ -212,7 +301,6 @@ struct SimpleBossView: View {
                     }
                     .buttonStyle(.plain)
                 }
-
                 // External SIM 1 Priority Alert Banner (Pitfall #1 Auto-Prompt)
                 if isLiveOrDemo && store.snapshot.shouldSuggestExternalSim1 {
                     HStack(spacing: 10) {
@@ -239,10 +327,13 @@ struct SimpleBossView: View {
                     .padding(12)
                     .liquidGlassRounded(18, tint: Color.orange.opacity(0.16))
                 }
+    }
 
+    @ViewBuilder
+    private var controlsSection: some View {
                 // Control Center 2x2 (or 4-col on iPad/Landscape) Core Tiles
                 LiquidGlassContainer(spacing: 10) {
-                    LazyVGrid(columns: gridColumns, spacing: 10) {
+                    ControlsGrid(largeText: dynamicTypeSize.isAccessibilitySize) {
                         FeatureToggleTile(
                             icon: "shield.lefthalf.filled",
                             tint: .purple,
@@ -391,15 +482,6 @@ struct SimpleBossView: View {
                     .liquidGlassRounded(18, interactive: true)
                 }
                 .buttonStyle(.plain)
-
-                // Space for floating bottom thumb bar
-                Spacer().frame(height: 82)
-            }
-            .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-        }
     }
 
     private var adaptiveRouterHeroCard: some View {
