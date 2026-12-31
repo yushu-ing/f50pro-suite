@@ -19,47 +19,26 @@ struct RootView: View {
     }
 
     var body: some View {
-        ZStack {
-            // 1. Full-Screen Living Ambient Background
-            LivingAmbientCanvas(
-                wifiColor: store.connectionState.isLiveOrDemo ? store.snapshot.wifiLED.swiftUIColor : .gray,
-                netColor: store.connectionState.isLiveOrDemo ? store.snapshot.netLED.swiftUIColor : .gray,
-                isOnline: store.connectionState.isLiveOrDemo && (store.snapshot.cellularOnline || store.snapshot.repeaterConnected)
-            )
-
-            // 2. Main Interactive Content Stage
-            VStack(spacing: 0) {
-                topFloatingHUD
-                    .frame(maxWidth: contentMaxWidth)
-                    .padding(.horizontal, 16)
-                    .padding(.top, verticalSizeClass == .compact ? 2 : 6)
-                    .padding(.bottom, verticalSizeClass == .compact ? 6 : 10)
-
-                if store.isAdvancedMode {
-                    ProWorkspaceView(store: store)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .trailing).combined(with: .opacity),
-                            removal: .move(edge: .trailing).combined(with: .opacity)
-                        ))
-                } else {
-                    SimpleBossView(store: store)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .leading).combined(with: .opacity),
-                            removal: .move(edge: .leading).combined(with: .opacity)
-                        ))
-                }
+        Group {
+            #if canImport(SwiftUICore, _version: 8.0.85)
+            if #available(iOS 27.1, *) {
+                DuoChromeGate(
+                    legacy: { legacyRootContent },
+                    systemChrome: {
+                        DuoSystemChromeRoot(
+                            store: store,
+                            showDualBootConfirm: $showDualBootConfirm
+                        )
+                    }
+                )
+            } else {
+                legacyRootContent
             }
-
-            // 3. Bottom Thumb-Zone Morphing Liquid Glass Dock
-            VStack {
-                Spacer()
-                bottomMorphingDock
-                    .frame(maxWidth: dockMaxWidth)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, verticalSizeClass == .compact ? 4 : 10)
-            }
-
-            // 4. Floating Glass Toast Notification (safe-area & landscape aware)
+            #else
+            legacyRootContent
+            #endif
+        }
+        .overlay(alignment: .top) {
             if let toast = store.toastMessage {
                 VStack {
                     HStack(spacing: 8) {
@@ -114,6 +93,51 @@ struct RootView: View {
                 store.handleEnteredBackground()
             default:
                 break
+            }
+        }
+    }
+
+    /// Original iPhone / iPad custom chrome. Only shown when the system does
+    /// not report an iPhone Duo vertical bar.
+    private var legacyRootContent: some View {
+        ZStack {
+            // 1. Full-Screen Living Ambient Background
+            LivingAmbientCanvas(
+                wifiColor: store.connectionState.isLiveOrDemo ? store.snapshot.wifiLED.swiftUIColor : .gray,
+                netColor: store.connectionState.isLiveOrDemo ? store.snapshot.netLED.swiftUIColor : .gray,
+                isOnline: store.connectionState.isLiveOrDemo && (store.snapshot.cellularOnline || store.snapshot.repeaterConnected)
+            )
+
+            // 2. Main Interactive Content Stage
+            VStack(spacing: 0) {
+                topFloatingHUD
+                    .frame(maxWidth: contentMaxWidth)
+                    .padding(.horizontal, 16)
+                    .padding(.top, verticalSizeClass == .compact ? 2 : 6)
+                    .padding(.bottom, verticalSizeClass == .compact ? 6 : 10)
+
+                if store.isAdvancedMode {
+                    ProWorkspaceView(store: store)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .trailing).combined(with: .opacity),
+                            removal: .move(edge: .trailing).combined(with: .opacity)
+                        ))
+                } else {
+                    SimpleBossView(store: store)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .leading).combined(with: .opacity),
+                            removal: .move(edge: .leading).combined(with: .opacity)
+                        ))
+                }
+            }
+
+            // 3. Bottom Thumb-Zone Morphing Liquid Glass Dock
+            VStack {
+                Spacer()
+                bottomMorphingDock
+                    .frame(maxWidth: dockMaxWidth)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, verticalSizeClass == .compact ? 4 : 10)
             }
         }
     }

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D0A0A1B2C3D4E5F60718293A /* DuoAdaptation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A0A1B2C3D4E5F60718293B /* DuoAdaptation.swift */; };
 		0D2ACEACF242D73F0302BDB0 /* LiquidGlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D67BF7189E1E6D2EF3D80A9 /* LiquidGlassKit.swift */; };
 		1D3DFAE37D28D5F673D6CDCD /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBF909F2FF21F121A9837902 /* RootView.swift */; };
 		1EA5219CC056C0B808A2E506 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FCB24FEA60EE0B8304C26869 /* Assets.xcassets */; };
@@ -26,6 +27,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		D0A0A1B2C3D4E5F60718293B /* DuoAdaptation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DuoAdaptation.swift; path = Sources/DesignSystem/DuoAdaptation.swift; sourceTree = "<group>"; };
 		2A9221435AAEE58838841102 /* F50ProApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = F50ProApp.swift; path = Sources/App/F50ProApp.swift; sourceTree = "<group>"; };
 		419470A3D88E3EB69836C4E4 /* InteractiveSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InteractiveSheets.swift; path = Sources/Views/InteractiveSheets.swift; sourceTree = "<group>"; };
 		43474158674D12D83D31A945 /* SimpleBossView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SimpleBossView.swift; path = Sources/Views/SimpleBossView.swift; sourceTree = "<group>"; };
@@ -70,6 +72,7 @@
 			children = (
 				2A9221435AAEE58838841102 /* F50ProApp.swift */,
 				4D67BF7189E1E6D2EF3D80A9 /* LiquidGlassKit.swift */,
+				D0A0A1B2C3D4E5F60718293B /* DuoAdaptation.swift */,
 				82E4B5CED08A664013209E41 /* F50Models.swift */,
 				AD6B7E0CF41EE925AF265C0D /* KeychainStore.swift */,
 				E8E2611D1A0AC48CEEBCE8F4 /* ProxyConfigImporter.swift */,
@@ -156,6 +159,7 @@
 			files = (
 				2CDD9CE625CD426C8ADC7D70 /* F50ProApp.swift in Sources */,
 				0D2ACEACF242D73F0302BDB0 /* LiquidGlassKit.swift in Sources */,
+				D0A0A1B2C3D4E5F60718293A /* DuoAdaptation.swift in Sources */,
 				C819A88E366820264FC7D94E /* F50Models.swift in Sources */,
 				3F3DDD91EB66E04FA12E87F3 /* KeychainStore.swift in Sources */,
 				5AC723BAA5DF651AF6FFEF7A /* ProxyConfigImporter.swift in Sources */,
