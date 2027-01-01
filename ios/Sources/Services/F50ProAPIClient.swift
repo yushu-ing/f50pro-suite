@@ -122,6 +122,20 @@ actor F50ProAPIClient {
         return sid
     }
 
+    func tailnet(_ action: TailnetInfo.Action, expectedHost: String) async throws -> TailnetInfo.Response {
+        guard host == expectedHost else { throw F50APIError.invalidHost }
+        if case .service(false) = action, !TailnetInfo.isLocal(host) {
+            throw F50APIError.rpcFailure(code: 0, message: "请通过局域网 IP 管理后再关闭服务")
+        }
+        let request = action.request
+        let reply = try await ubusCall(object: "f50pro-tailnet", method: request.method,
+                                       params: request.params, retryAuth: false)
+        if let error = reply["error"] as? String {
+            throw F50APIError.rpcFailure(code: 0, message: error)
+        }
+        return try TailnetInfo.Response.decode(JSONSerialization.data(withJSONObject: reply), for: action)
+    }
+
     func ubusCall(object: String, method: String, params: [String: Any] = [:], retryAuth: Bool = true, fast: Bool = false) async throws -> [String: Any] {
         let sid: String
         if let existing = sessionID {

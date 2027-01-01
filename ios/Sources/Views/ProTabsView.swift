@@ -660,6 +660,8 @@ struct ProNetworkTab: View {
                     .padding(14)
                     .liquidGlassRounded(22)
 
+                    TailnetCard(store: store)
+
                     VStack(alignment: .leading, spacing: 10) {
                         sectionHeader("本机 Wi-Fi 热点配置", trailing: "\(store.snapshot.apBand) · CH \(store.snapshot.apChannel)")
                         GlassWell(cornerRadius: 12) {

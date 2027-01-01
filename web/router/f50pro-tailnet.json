@@ -1,0 +1,7 @@
+{
+  "f50pro-tailnet": {
+    "description": "F50 Pro Tailscale 组网管理",
+    "read": { "ubus": { "f50pro-tailnet": ["status"] } },
+    "write": { "ubus": { "f50pro-tailnet": ["service", "autostart", "ping", "exit_node"] } }
+  }
+}

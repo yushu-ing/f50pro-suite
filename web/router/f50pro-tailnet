@@ -1,0 +1,170 @@
+#!/usr/bin/python3 -I
+"""Authenticated rpcd adapter for an existing Tailscale / Headscale installation."""
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+METHODS = {"status": {}, "service": {"enabled": False}, "autostart": {"enabled": False},
+           "ping": {"ip": ""}, "exit_node": {"ip": ""}}
+CLI = "/usr/bin/tailscale"
+
+
+class RequestError(Exception):
+    pass
+
+
+def run(*args, timeout=2):
+    return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True, timeout=timeout)
+
+
+def service():
+    for path in ("/etc/init.d/tailscaled", "/etc/init.d/tailscale"):
+        if os.access(path, os.X_OK):
+            return path
+    raise RequestError("未安装 Tailscale 启动脚本")
+
+
+def running():
+    return run("pidof", "tailscaled").returncode == 0
+
+
+def address(ips):
+    for ip in ips or []:
+        try:
+            parsed = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if parsed.version == 4:
+            return str(parsed)
+    return ""
+
+
+def peer_info(peer):
+    online = bool(peer.get("Online"))
+    route = "idle"
+    if online and peer.get("Active"):
+        if peer.get("CurAddr"):
+            route = "direct"
+        elif peer.get("PeerRelay"):
+            route = "peer"
+        elif peer.get("Relay"):
+            route = "derp"
+    ip = address(peer.get("TailscaleIPs"))
+    return dict(ip=ip, name=peer.get("HostName") or peer.get("DNSName", "").rstrip(".") or ip,
+                os=peer.get("OS") or "", online=online, route=route,
+                eligible=bool(peer.get("ExitNodeOption")))
+
+
+def snapshot(svc):
+    result = dict(running=running(), autostart=run(svc, "enabled").returncode == 0,
+                  state="Stopped", online=False, ip="", dns="", name="", version="",
+                  exit_ip="", peers=[])
+    if not result["running"]:
+        return result
+    result["state"] = "Unavailable"
+    response = run(CLI, "status", "--json")
+    if not response.stdout:
+        return result
+    status = json.loads(response.stdout)
+    me = status.get("Self") or {}
+    state = status.get("BackendState") or "Unavailable"
+    result.update(state=state, online=bool(me.get("Online")) and state == "Running",
+                  ip=address(me.get("TailscaleIPs")), dns=(me.get("DNSName") or "").rstrip("."),
+                  name=me.get("HostName") or "", version=(status.get("Version") or "").split("-")[0])
+    # Only return presentation fields. Raw status contains user data, endpoints and keys.
+    selected = status.get("ExitNodeStatus") or {}
+    result["exit_ip"] = address(selected.get("TailscaleIPs"))
+    for peer in (status.get("Peer") or {}).values():
+        item = peer_info(peer)
+        if item["ip"]:
+            if peer.get("ExitNode") or (selected.get("ID") and peer.get("ID") == selected["ID"]):
+                result["exit_ip"] = item["ip"]
+            result["peers"].append(item)
+    result["peers"].sort(key=lambda p: (not p["online"], p["name"].casefold(), p["ip"]))
+    return result
+
+
+def ping(ip):
+    # A DERP pong is useful even if --until-direct exits nonzero.
+    result = run(CLI, "ping", "--c=2", "--timeout=1s", "--until-direct=true", ip, timeout=3.4)
+    for line in reversed(result.stdout.splitlines()):
+        match = re.fullmatch(r"pong from .* via (.+) in <?([0-9.]+)(ns|µs|us|ms|s)", line.strip())
+        if match:
+            via, value, unit = match.groups()
+            ms = float(value) * {"ns": 1e-6, "µs": .001, "us": .001, "ms": 1, "s": 1000}[unit]
+            if via.startswith("DERP"):
+                route = "derp"
+            elif re.match(r"^(?:\[[:a-fA-F0-9.]+\]|[0-9.]+):\d+$", via):
+                route = "direct"
+            else:
+                route = "peer" if "relay" in via.lower() else "unknown"
+            return dict(ip=ip, route=route, ms=round(ms, 2))
+    raise RequestError("节点未响应，请检查在线状态和访问权限")
+
+
+def rpc(method, params):
+    svc = service()
+    if not isinstance(params, dict):
+        raise RequestError("参数无效")
+    if method == "status":
+        return snapshot(svc)
+    if method in ("service", "autostart"):
+        target = params.get("enabled")
+        if type(target) is not bool:
+            raise RequestError("开关参数无效")
+        boot = method == "autostart"
+        current = run(svc, "enabled").returncode == 0 if boot else running()
+        if current != target:
+            verb = ("disable", "enable")[target] if boot else ("stop", "start")[target]
+            if run(svc, verb, timeout=3).returncode != 0:
+                raise RequestError("服务操作失败，请检查启动脚本")
+            if not boot:
+                for _ in range(8):
+                    if running() == target:
+                        break
+                    time.sleep(.1)
+        result = snapshot(svc)
+        if result["autostart" if boot else "running"] != target:
+            raise RequestError("开关尚未生效，请刷新确认")
+        return result
+    ip = params.get("ip")
+    if not isinstance(ip, str) or method not in ("ping", "exit_node"):
+        raise RequestError("节点参数无效")
+    current = snapshot(svc)
+    if current["state"] != "Running":
+        raise RequestError("Tailscale 尚未连接")
+    if method == "exit_node" and not ip and not current["exit_ip"]:
+        return current
+    if ip or method == "ping":
+        peer = next((p for p in current["peers"] if p["ip"] == ip), None)
+        if not peer or not peer["online"]:
+            raise RequestError("节点不存在或已离线")
+        if method == "ping":
+            return ping(peer["ip"])
+        if not peer["eligible"]:
+            raise RequestError("该设备未提供出口服务")
+    if ip != current["exit_ip"]:
+        if run(CLI, "set", "--exit-node=" + ip, timeout=3).returncode != 0:
+            raise RequestError("出口切换失败，请检查节点权限和客户端版本")
+        current = snapshot(svc)
+        if current["exit_ip"] != ip:
+            raise RequestError("出口尚未生效，请刷新确认")
+    return current
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["list"]:
+        print(json.dumps(METHODS))
+    elif len(sys.argv) == 3 and sys.argv[1] == "call" and sys.argv[2] in METHODS:
+        try:
+            result = rpc(sys.argv[2], json.load(sys.stdin))
+        except RequestError as exc:
+            result = dict(error=str(exc))
+        except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+            result = dict(error="Tailscale 暂时不可用，请稍后刷新")
+        print(json.dumps(result, ensure_ascii=False))

@@ -330,6 +330,8 @@ struct SimpleBossView: View {
                     .liquidGlassRounded(18, tint: Color.accentColor.opacity(0.16))
                 }
 
+                TailnetCard(store: store, compact: true)
+
                 // One-Tap Auto-Login Web Admin Console Bar (OpenWrt LuCI 192.168.77.1 + OpenClash)
                 Button {
                     store.hapticSelectionTrigger += 1

@@ -740,6 +740,55 @@ test("Magpie strict SemVer comparison & 3-way fault-tolerant releases/latest pro
   assert.equal(rOff.pathUsed, "offline");
 });
 
+test("Tailnet uses authenticated state, escapes names, and clears peer data on a host switch", async () => {
+  const calls = [];
+  const report = { running:true, autostart:true, online:true, ip:"100.96.0.1", name:"router", state:"Running",
+    dns:"router.example.test", version:"1.0", exit_ip:"", peers:[
+      {ip:"100.96.0.2",name:"<img src=x>",online:true,eligible:false,route:"idle",os:"Linux"},
+      {ip:"100.96.0.3",name:"offline",online:false,eligible:true,route:"idle",os:"Linux"}
+    ] };
+  const {ctx, elements} = createWebSandbox(async (_, init) => {
+    const [sid, obj, method, params] = JSON.parse(init.body).params;
+    calls.push([sid,obj,method,params]);
+    const data = method === "ping" ? {ip:params.ip,route:"derp",ms:12.5} : report;
+    return {ok:true, json:async () => ({result:[0,data]})};
+  });
+  vm.runInContext('app.mode="live"; app.host="192.168.77.1"; app.sid="ok";',ctx);
+  const field = id => elements.get("ts-" + id);
+  await ctx.tailnetRequest();
+  assert.deepEqual(calls,[["ok","f50pro-tailnet","status",{}]]);
+  assert.equal(field("count").textContent, "组网设备 · 1 / 2 在线");
+  assert.equal(field("service").disabled,false);
+  assert.equal(field("exit").disabled,true);
+  assert.ok(field("autostart").classList.contains("on"));
+  field("peers").open = true;
+  ctx.renderTailnetPeers();
+  assert.match(field("list").innerHTML,/&lt;img/);
+  assert.doesNotMatch(field("list").innerHTML,/<img/);
+  field("filter").value="100.96.0.2";
+  await ctx.tailnetRequest("ping",{ip:"100.96.0.2"});
+  assert.match(field("list").innerHTML,/DERP 中继 · 12.5 ms/);
+  assert.doesNotMatch(field("list").innerHTML,/offline/);
+  vm.runInContext('app.host="100.96.0.1"',ctx);
+  await ctx.tailnetRequest();
+  assert.equal(field("service").disabled,true);
+  assert.equal(field("peers").open,false);
+  assert.equal(field("filter").value,"");
+  await ctx.tailnetRequest("service",{enabled:false});
+  assert.equal(calls.length,3);
+  vm.runInContext('app.mode="auth_required";renderAll()',ctx);
+  assert.ok(elements.get("card-tailnet").classList.contains("hidden"));
+  assert.equal(field("name").textContent,"");
+});
+
+test("Missing tailnet service leaves the existing login intact", async () => {
+  const {ctx, elements} = createWebSandbox(async () => ({ok:true,json:async () => ({result:[6]})}));
+  vm.runInContext('app.mode="live";app.sid="active"',ctx);
+  await ctx.tailnetRequest();
+  assert.ok(elements.get("card-tailnet").classList.contains("hidden"));
+  assert.equal(vm.runInContext('app.sid',ctx),"active");
+});
+
 test("loadSMS adapts mu300dash peer/preview/status fields and loads full text via sms_show (PR #1 regression)", async () => {
   const { ctx } = createWebSandbox(async (_url, init) => {
     const req = JSON.parse(init.body);

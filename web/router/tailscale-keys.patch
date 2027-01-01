@@ -1,0 +1,29 @@
+--- a/usr/libexec/rpcd/f50pro-keys
++++ b/usr/libexec/rpcd/f50pro-keys
+@@ -309,5 +309,5 @@
+     let oc_en = (c.get('openclash', 'config', 'enable') == '1');
+     let oc_run = is_svc_running('openclash');
+-    let ts_run = is_svc_running('tailscale');
++    let ts_run = is_svc_running('tailscaled') || is_svc_running('tailscale');
+
+     let usb_adm = (c.get('firewall', 'rule_usbmgt_admin', 'enabled') != '0');
+--- a/usr/libexec/f50pro-key-dispatch.sh
++++ b/usr/libexec/f50pro-key-dispatch.sh
+@@ -3453,12 +3453,15 @@
+ act_tailscale_set() {
+     local want="$1" quiet_led="${2:-0}"
++    local svc=/etc/init.d/tailscaled
++    [ -x "$svc" ] || svc=/etc/init.d/tailscale
++    [ -x "$svc" ] || return 1
+     if [ "$want" = "off" ]; then
+         log_msg "action[tailscale_off]: stopping tailscale"
+         [ "$quiet_led" = "1" ] || led_flash "net_red" 2 140 120
+-        /etc/init.d/tailscale stop >/dev/null 2>&1 9>&- || true
++        "$svc" stop >/dev/null 2>&1 9>&- || return 1
+     else
+         log_msg "action[tailscale_on]: starting tailscale"
+         [ "$quiet_led" = "1" ] || led_flash "net_blue" 2 140 120
+-        /etc/init.d/tailscale start >/dev/null 2>&1 9>&- || true
++        "$svc" start >/dev/null 2>&1 9>&- || return 1
+     fi
+     led_notify_refresh

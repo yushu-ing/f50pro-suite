@@ -469,6 +469,28 @@ body.modal-open { overflow: hidden; }
 .field-lbl { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin: 0 0 6px; }
 .field-group { margin-bottom: 11px; }
 
+/* Tailscale */
+#card-tailnet .card-title { flex: 1; }
+#card-tailnet .switch:disabled { opacity: .55; cursor: default; }
+.ts-row, .ts-switches, .ts-peer { display:flex; gap:10px; align-items:center; justify-content:space-between; font-size:13px; }
+.ts-switches { flex-wrap:wrap; }
+.ts-switches .ts-row { flex:1; min-width:115px; padding:10px; }
+#ts-ident, #ts-peers, #ts-exit-row { margin-top:12px; }
+#ts-ident strong, .ts-peer strong { font-size:13px; overflow-wrap:anywhere; }
+#ts-ident .muted, .ts-peer .muted { font-size:11.5px; overflow-wrap:anywhere; margin:3px 0 0; }
+#ts-ident .btn-row { margin-top:8px; }
+#ts-exit { flex:1; min-width:0; max-width:72%; font-size:12px; padding:8px; color:var(--text-1); }
+#ts-peers summary { padding:10px 0 1px; border-top:1px solid var(--line); font-size:13px; cursor:pointer; font-weight:600; }
+#ts-filter { margin:10px 0 5px; font-size:13px; }
+#ts-list { max-height:335px; overflow-y:auto; overscroll-behavior:contain; }
+.ts-peer { padding:10px 2px; border-bottom:1px solid var(--line); }
+.ts-peer:last-child { border-bottom:0; }
+.ts-peer .btn { flex:none; min-width:58px; }
+.ts-peer .ts-online { color:var(--green); }
+#ts-note { font-size:12px; margin:9px 0 0; }
+#ts-note:empty { display:none; }
+#card-tailnet :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+
 /* SMS Cards */
 .sms-item { padding: 12px 13px; border-radius: 16px; background: var(--well); border: 1px solid var(--line); margin-bottom: 9px; }
 .sms-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
@@ -1060,6 +1082,35 @@ body.modal-open { overflow: hidden; }
           <div id="wifi-scan-list"></div>
           <p class="muted" style="margin:10px 0 0;">内置 25 秒防失联守护：离开酒店或密码输错时，约 25 秒自动拉回纯热点。</p>
         </div>
+        <section class="card surface hidden" id="card-tailnet" aria-labelledby="ts-title">
+          <div class="card-head">
+            <div class="card-title" id="ts-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 8-4 7m8-7 4 7M8 18h8"/></svg>
+              Tailscale
+            </div>
+            <span class="chip" id="ts-state"></span>
+            <button type="button" class="btn btn-sm" id="ts-refresh" aria-label="刷新 Tailscale 状态">刷新</button>
+          </div>
+          <div class="ts-switches">
+            <div class="ts-row well">运行服务<button id="ts-service" type="button" role="switch" class="switch" aria-checked="false" aria-label="运行 Tailscale 服务"></button></div>
+            <div class="ts-row well">开机自启<button id="ts-autostart" type="button" role="switch" class="switch" aria-checked="false" aria-label="Tailscale 开机自启"></button></div>
+          </div>
+          <div id="ts-ident">
+            <div class="ts-row"><strong id="ts-name"></strong><span class="muted" id="ts-version"></span></div>
+            <p class="muted" id="ts-dns"></p>
+            <div class="btn-row">
+              <button class="btn btn-sm" type="button" id="ts-copy-ip">复制 IP</button>
+              <button class="btn btn-sm" type="button" id="ts-copy-url">复制远程管理地址</button>
+            </div>
+          </div>
+          <label class="ts-row" id="ts-exit-row">出口节点<select class="well" id="ts-exit"></select></label>
+          <details id="ts-peers">
+            <summary id="ts-count">组网设备</summary>
+            <input type="search" id="ts-filter" class="input" placeholder="搜索设备名或 IP" aria-label="搜索组网设备" autocomplete="off">
+            <div id="ts-list"></div>
+          </details>
+          <p class="muted" id="ts-note" role="status"></p>
+        </section>
       </div>
     </div>
 
@@ -2935,6 +2986,7 @@ function renderProxyUI() {
 function renderAll() {
   const s = app.snap;
   const live = app.mode === "live";
+  if (tailnet.owner && (!live || tailnet.owner !== tailnetOwner())) resetTailnet();
   const online = live && (s.cellularOnline || s.repeaterConnected);
   const leds = effectiveLEDs();
 
@@ -4098,6 +4150,154 @@ async function uploadLocalYAML() {
 }
 
 /* ---------- Other Device Actions ---------- */
+// Tailnet details are kept in memory for this authenticated router only.
+const tailnet = { owner: "", info: null, busy: "", last: 0, pings: new Map(), error: "" };
+function tailnetOwner() { return (cleanHost() || location.hostname) + "|" + app.sid; }
+function resetTailnet() {
+  tailnet.owner = "";
+  tailnet.info = null;
+  tailnet.last = 0;
+  tailnet.rows = tailnet.options = "";
+  tailnet.error = "";
+  tailnet.pings.clear();
+  $("card-tailnet").classList.add("hidden");
+  $("ts-peers").open = false;
+  $("ts-filter").value = "";
+  for (const id of ["ts-name","ts-dns","ts-note","ts-list","ts-exit","ts-count"]) $(id).textContent = "";
+}
+function tailnetLocal() {
+  // Do not let a remote session shut off its own route back to the router.
+  return /^(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?::\d+)?$/.test(cleanHost() || location.hostname);
+}
+function renderTailnetPeers() {
+  const r = tailnet.info;
+  if (!r || !$("ts-peers").open) return;
+  const query = $("ts-filter").value.trim().toLowerCase();
+  const list = $("ts-list");
+  const html = r.peers.filter(p => (p.name + " " + p.ip).toLowerCase().includes(query)).map(p => {
+    const sample = tailnet.pings.get(p.ip);
+    const recent = p.online && sample && Date.now() - sample.time < 30000 ? sample : null;
+    const route = ({direct:"直连", derp:"DERP 中继", peer:"设备中继", idle:"空闲", unknown:"已响应"})[recent?.route || p.route];
+    const detail = [p.ip, p.os, p.online ? route : "", recent ? recent.ms + " ms" : "", p.ip === r.exit_ip ? "当前出口" : ""].filter(Boolean).join(" · ");
+    const test = tailnet.busy === "ping:" + p.ip;
+    return '<div class="ts-peer"><div><strong>' + esc(p.name) + '</strong>' +
+      '<div class="muted"><span class="' + (p.online ? "ts-online" : "") + '">' + (p.online ? "在线" : "离线") +
+      '</span> · ' + esc(detail) + '</div></div>' +
+      '<button type="button" class="btn btn-sm" aria-label="Ping ' + esc(p.name) + '" data-ts-ip="' + esc(p.ip) + '"' +
+      (!p.online || !r.online || tailnet.busy && tailnet.busy !== "status" ? " disabled" : "") + '>' +
+      (test ? "测试中" : "Ping") + '</button></div>';
+  }).join("") || '<p class="muted">没有匹配的设备</p>';
+  if (tailnet.rows !== html) {
+    tailnet.rows = html;
+    const focusIP = document.activeElement?.dataset?.tsIp;
+    list.innerHTML = html;
+    if (focusIP) Array.from(list.querySelectorAll("button")).find(el => el.dataset.tsIp === focusIP)?.focus({preventScroll:true});
+  }
+}
+function renderTailnet() {
+  const r = tailnet.info;
+  if (!r || tailnet.owner !== tailnetOwner() || app.mode !== "live") return;
+  $("card-tailnet").classList.remove("hidden");
+  const busy = !!tailnet.busy;
+  const remote = r.running && !tailnetLocal();
+  $("ts-state").className = "chip" + (r.online ? " green" : r.running ? " amber" : "");
+  $("ts-state").textContent = !r.running ? "已停止" : r.online ? "在线" :
+    ({NeedsLogin:"待登录", NeedsMachineAuth:"待批准", Starting:"连接中", Stopped:"未连接", Unavailable:"状态未知"})[r.state] || "离线";
+  $("ts-refresh").disabled = !!tailnet.busy;
+  for (const [id, enabled] of [["service", r.running], ["autostart", r.autostart]]) {
+    const el = $("ts-" + id);
+    el.classList.toggle("on", enabled);
+    el.setAttribute("aria-checked", String(enabled));
+    el.disabled = busy || (id === "service" && remote);
+  }
+  $("ts-ident").classList.toggle("hidden", !r.ip);
+  $("ts-name").textContent = [r.name, r.ip].filter(Boolean).join(" · ");
+  $("ts-dns").textContent = r.dns;
+  $("ts-version").textContent = r.version ? "v" + r.version : "";
+  $("ts-exit-row").classList.toggle("hidden", !r.running);
+  const exit = $("ts-exit");
+  const choices = r.peers.filter(p => (p.eligible && p.online) || p.ip === r.exit_ip);
+  const available = choices.some(p => p.online && p.eligible);
+  let options = '<option value="">' + (available || r.exit_ip ? "不使用出口节点" : "暂无可用出口节点") + "</option>";
+  if (r.exit_ip && !choices.some(p => p.ip === r.exit_ip)) options += '<option disabled value="' + esc(r.exit_ip) + '">' + esc(r.exit_ip) + "（不可用）</option>";
+  for (const p of choices) options += '<option value="' + esc(p.ip) + '"' + (p.online && p.eligible ? "" : " disabled") + '>' +
+    esc(p.name + " · " + p.ip) + (p.online ? "" : "（离线）") + "</option>";
+  if (tailnet.options !== options) { tailnet.options = options; exit.innerHTML = options; }
+  exit.value = r.exit_ip;
+  exit.disabled = busy || r.state !== "Running" || !available && !r.exit_ip;
+  $("ts-peers").classList.toggle("hidden", !r.running);
+  if (!r.running) $("ts-peers").open = false;
+  $("ts-count").textContent = "组网设备 · " + r.peers.filter(p => p.online).length + " / " + r.peers.length + " 在线";
+  $("ts-note").textContent = tailnet.error || (remote ? "请通过局域网 IP 管理，才能关闭服务并避免远程失联。" :
+    r.state === "NeedsLogin" ? "请在路由器上完成 Tailscale 登录。" : "");
+  renderTailnetPeers();
+}
+async function tailnetRequest(method = "status", params = {}, owner = tailnetOwner()) {
+  if (app.mode !== "live" || owner !== tailnetOwner()) return;
+  if (tailnet.busy) {
+    if (method !== "status") showToast("正在刷新，请稍后重试", "err");
+    return;
+  }
+  if (tailnet.owner !== owner) {
+    resetTailnet();
+    tailnet.owner = owner;
+    if (method !== "status") return;
+  }
+  if (method === "service" && !params.enabled && !tailnetLocal()) return;
+  tailnet.busy = method === "ping" ? "ping:" + params.ip : method;
+  tailnet.last = Date.now();
+  tailnet.error = "";
+  renderTailnet();
+  try {
+    const reply = await ubusCall("f50pro-tailnet", method, params, { timeoutMs: 6500, retryAuth: false });
+    if (owner !== tailnetOwner() || owner !== tailnet.owner) return;
+    if (reply.error) throw new Error(reply.error);
+    if (method === "ping") {
+      tailnet.pings.set(reply.ip, { ...reply, time: Date.now() });
+    } else {
+      if (!Array.isArray(reply.peers)) throw new Error("无法读取组网设备");
+      tailnet.info = reply;
+      if (!reply.running) tailnet.pings.clear();
+    }
+    if (method !== "status" && method !== "ping") showToast("Tailscale 设置已更新", "ok");
+  } catch (err) {
+    if (owner !== tailnet.owner || owner !== tailnetOwner()) return;
+    if (method === "ping") tailnet.pings.delete(params.ip);
+    if (/返回码 [46]|[Nn]ot found|[Aa]ccess denied/.test(err.message)) resetTailnet();
+    else tailnet.error = err.message || "暂时无法读取 Tailscale 状态";
+    if (method !== "status") showToast(tailnet.error || "当前无操作权限", "err");
+  } finally {
+    tailnet.busy = "";
+    tailnet.last = Date.now();
+    renderTailnet();
+  }
+}
+function bindTailnet() {
+  $("ts-refresh").addEventListener("click", () => tailnetRequest());
+  $("ts-filter").addEventListener("input", renderTailnetPeers);
+  $("ts-peers").addEventListener("toggle", renderTailnetPeers);
+  $("ts-list").addEventListener("click", e => {
+    const ip = e.target.closest("button")?.dataset.tsIp;
+    if (ip) tailnetRequest("ping", {ip}, tailnet.owner);
+  });
+  $("ts-copy-ip").addEventListener("click", () => copyText(tailnet.info.ip, "已复制组网 IP"));
+  $("ts-copy-url").addEventListener("click", () => copyText("http://" + tailnet.info.ip + "/f50/", "已复制远程管理地址"));
+  $("ts-autostart").addEventListener("click", () => tailnetRequest("autostart", {enabled: !tailnet.info.autostart}, tailnet.owner));
+  $("ts-service").addEventListener("click", () => {
+    const owner = tailnet.owner;
+    if (tailnet.info.running) askConfirm("关闭 Tailscale？", "远程连接将断开。设备登录和开机自启设置会保留。",
+      () => tailnetRequest("service", {enabled:false}, owner));
+    else tailnetRequest("service", {enabled:true}, owner);
+  });
+  $("ts-exit").addEventListener("change", e => {
+    const ip = e.target.value, owner = tailnet.owner;
+    e.target.value = tailnet.info.exit_ip;
+    if (ip === tailnet.info.exit_ip) return;
+    askConfirm("更改出口节点？", (ip ? "使用 " + ip + " 作为出口。" : "恢复本地出口。") + "这会改变 F50 的上网路径，连接可能短暂中断。",
+      () => tailnetRequest("exit_node", {ip}, owner));
+  });
+}
+
 async function copyText(str, okMsg) {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(str);
@@ -4239,6 +4439,8 @@ async function pollOnce(fast = true) {
     const wasRec = app.mode === "reconnecting";
     app.failStreak = 0; app.mode = "live"; renderAll();
     if (wasRec) { drawWaveFrame(0); refreshMihomoProxies(); showToast("已重新连上 F50 Pro", "ok"); }
+    if (app.activeTab === "network" && app.netSubTab === "wan" && !document.hidden &&
+        (wasRec || Date.now() - tailnet.last > 20000)) tailnetRequest();
   } catch (e) {
     if (e && e.code === "AUTH") { app.mode = "auth_required"; renderAll(); return; }
     app.failStreak += 1;
@@ -4264,8 +4466,10 @@ async function probeInitialRuntime() {
 }
 
 function bindEvents() {
+  bindTailnet();
   const goTab = (tab) => {
     app.activeTab = tab;
+    if (tab === "network" && app.netSubTab === "wan") tailnetRequest();
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -4295,6 +4499,7 @@ function bindEvents() {
   $("net-sub-tabs").addEventListener("click", (e) => {
     const b = e.target.closest("[data-netsub]"); if (!b) return;
     app.netSubTab = b.dataset.netsub;
+    if (app.netSubTab === "wan") tailnetRequest();
     document.querySelectorAll("#net-sub-tabs .sub-tab").forEach((x) => x.classList.toggle("active", x.dataset.netsub === app.netSubTab));
     $("net-panel-wan").classList.toggle("hidden", app.netSubTab !== "wan");
     $("net-panel-sms").classList.toggle("hidden", app.netSubTab !== "sms");
@@ -4338,6 +4543,7 @@ function bindEvents() {
       await ubusLogin(5000); app.mode = "live"; app.failStreak = 0;
       await fetchLiveSnapshot(false); closeModal("modal-connect"); renderAll(); drawWaveFrame(0);
       refreshMihomoProxies(); loadSMS(false); loadAddons(); showToast("已成功直连路由器", "ok");
+      if (app.activeTab === "network" && app.netSubTab === "wan") tailnetRequest();
     } catch (e) { showToast(e.message || "登录失败，请检查地址与密码", "err"); }
     finally { btn.disabled = false; btn.textContent = "登录并直连路由器"; }
   });

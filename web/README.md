@@ -48,6 +48,38 @@ chmod +x web/scripts/deploy-to-f50.sh web/scripts/uninstall-from-f50.sh
 2. 输入刷机生成的 OpenWrt `root` 密码登录；
 3. **iPhone 设为全屏图标**：在 Safari 点底部「分享」→「添加到主屏幕」，即可从桌面直接全屏打开，告别侧载与 7 天续签。
 
+### 可选功能 · Tailscale 远程管理
+
+在「网络与卡 → 5G 卡与 Wi-Fi 中继」下方打开 Tailscale。iOS 首页点开「Tailscale」，也可在高级模式的「网络」页使用。支持已配置的 Tailscale 或 Headscale 网络。保留路由器现有的登录信息，首次登录仍需在路由器上完成。
+
+- **运行服务** 控制本机守护进程。**开机自启** 单独控制启动项。为防远程失联，网页和 App 只在通过局域网私有 IPv4 地址连接时提供关闭服务操作。
+- **复制远程管理地址** 使用 F50 的组网 IPv4 地址和 `/f50/` 路径。访问端需要能通过组网访问 F50 的 HTTP 管理服务。
+- **组网设备** 列出有组网 IPv4 的可见设备。展开后可搜索并对在线设备执行 Ping。延迟由路由器测得，显示最近一次测试的直连或中继结果。空闲设备的首选 DERP 区域不代表当前流量走中继。
+- **出口节点** 仅列出当前可用的出口和已选出口，切换前须确认。选择「不使用出口节点」可取消。该操作只更新 F50 的出口节点偏好，热点客户端的转发仍由现有路由和防火墙控制。
+
+#### 安装路由器端管理接口
+
+需要 Python 3 完整标准库、rpcd、`/usr/bin/tailscale` 及可执行的 `/etc/init.d/tailscaled` 或 `/etc/init.d/tailscale`。在仓库根目录运行以下命令，然后部署网页。访问沿用现有登录会话和 rpcd 权限。只读账号仅授予 `status`，管理操作需要写权限。未安装接口时网页隐藏该卡片。
+
+```sh
+COPYFILE_DISABLE=1 tar -C web/router -cf - f50pro-tailnet f50pro-tailnet.json | ssh root@192.168.77.1 '
+  set -eu
+  dir=$(mktemp -d)
+  trap "rm -f $dir/f50pro-tailnet $dir/f50pro-tailnet.json && rmdir $dir" EXIT
+  tar -xf - -C "$dir"
+  chmod 755 "$dir/f50pro-tailnet"
+  chmod 644 "$dir/f50pro-tailnet.json"
+  "$dir/f50pro-tailnet" list
+  cp -p "$dir/f50pro-tailnet" /usr/libexec/rpcd/
+  cp -p "$dir/f50pro-tailnet.json" /usr/share/rpcd/acl.d/
+  /etc/init.d/rpcd reload
+'
+```
+
+如需单独移除该接口，删除上面的两个同名安装文件并重新加载 rpcd 即可。无需删除设备的 Tailscale 状态或停用服务。
+
+部分固件的「按键与宏」仅检测 `tailscale`，会漏掉名为 `tailscaled` 的启动脚本。`router/tailscale-keys.patch` 是这类固件的可选兼容补丁。它只涉及原固件的服务检测和按键启停。请先备份并核对两个文件的上下文，固件已兼容时跳过。网页和 App 独立识别两种服务名。
+
 ### 无损卸载
 
 ```bash
@@ -63,6 +95,7 @@ chmod +x web/scripts/deploy-to-f50.sh web/scripts/uninstall-from-f50.sh
 | `www/index.html` | 单文件零依赖 3D 网页控制台（~169 KB，含双灯联动、5G/中继/短信、分流管理与离线二维码） |
 | `www/manifest.json` | PWA 主屏幕清单 |
 | `www/icon.svg` / `www/apple-touch-icon.png` | 矢量图标与 180×180 iOS 桌面主屏幕图标 |
+| `router/f50pro-tailnet` / `router/f50pro-tailnet.json` | 可选的 Tailscale 管理接口与 rpcd 权限清单 |
 | `scripts/deploy-to-f50.sh` / `.ps1` | macOS / Linux / Windows 一键部署到 `/www/f50/` |
 | `scripts/uninstall-from-f50.sh` | 一键无损移除 `/www/f50/` |
 

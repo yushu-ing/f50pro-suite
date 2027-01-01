@@ -19,6 +19,8 @@
 		830A250D1F809CFFCFB91989 /* DiagnosticsAndAddonsSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DF938D586377C786D81D124 /* DiagnosticsAndAddonsSheets.swift */; };
 		93717779917E6D29DF7082C1 /* SmartImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4176D08EDA2C92907649DA0 /* SmartImportSheet.swift */; };
 		B09B8AB1293FEF1FC66A9702 /* ProTabsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D72DB420290547822C533C3E /* ProTabsView.swift */; };
+		7EAED15D5FB4411BA33A17C0 /* TailnetCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0E631CED2440D991486084 /* TailnetCard.swift */; };
+		020C8D322B644CF8AEAD9AA9 /* TailnetInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE1726BDAC974128BD5AEBBC /* TailnetInfo.swift */; };
 		C819A88E366820264FC7D94E /* F50Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E4B5CED08A664013209E41 /* F50Models.swift */; };
 		E37B7889CA41604E3B8D8980 /* InteractiveSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 419470A3D88E3EB69836C4E4 /* InteractiveSheets.swift */; };
 		E710341AAF7C2287A953AA7E /* F50ProAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49D5C0D73E768118925028D7 /* F50ProAPIClient.swift */; };
@@ -42,6 +44,8 @@
 		CBF909F2FF21F121A9837902 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RootView.swift; path = Sources/Views/RootView.swift; sourceTree = "<group>"; };
 		D4176D08EDA2C92907649DA0 /* SmartImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SmartImportSheet.swift; path = Sources/Views/SmartImportSheet.swift; sourceTree = "<group>"; };
 		D72DB420290547822C533C3E /* ProTabsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProTabsView.swift; path = Sources/Views/ProTabsView.swift; sourceTree = "<group>"; };
+		1B0E631CED2440D991486084 /* TailnetCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TailnetCard.swift; path = Sources/Views/TailnetCard.swift; sourceTree = "<group>"; };
+		FE1726BDAC974128BD5AEBBC /* TailnetInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TailnetInfo.swift; path = Sources/Models/TailnetInfo.swift; sourceTree = "<group>"; };
 		E8E2611D1A0AC48CEEBCE8F4 /* ProxyConfigImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProxyConfigImporter.swift; path = Sources/Services/ProxyConfigImporter.swift; sourceTree = "<group>"; };
 		FCB24FEA60EE0B8304C26869 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Resources/Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -78,6 +82,8 @@
 				A19DAE313C196434CC6CBE65 /* F50DeviceTwinView.swift */,
 				43474158674D12D83D31A945 /* SimpleBossView.swift */,
 				D72DB420290547822C533C3E /* ProTabsView.swift */,
+				1B0E631CED2440D991486084 /* TailnetCard.swift */,
+				FE1726BDAC974128BD5AEBBC /* TailnetInfo.swift */,
 				419470A3D88E3EB69836C4E4 /* InteractiveSheets.swift */,
 				D4176D08EDA2C92907649DA0 /* SmartImportSheet.swift */,
 				8DF938D586377C786D81D124 /* DiagnosticsAndAddonsSheets.swift */,
@@ -164,6 +170,8 @@
 				3EFA4FF87286DA3CA2117084 /* F50DeviceTwinView.swift in Sources */,
 				816FC59DBEE3C5231E72AFDF /* SimpleBossView.swift in Sources */,
 				B09B8AB1293FEF1FC66A9702 /* ProTabsView.swift in Sources */,
+				7EAED15D5FB4411BA33A17C0 /* TailnetCard.swift in Sources */,
+				020C8D322B644CF8AEAD9AA9 /* TailnetInfo.swift in Sources */,
 				E37B7889CA41604E3B8D8980 /* InteractiveSheets.swift in Sources */,
 				93717779917E6D29DF7082C1 /* SmartImportSheet.swift in Sources */,
 				830A250D1F809CFFCFB91989 /* DiagnosticsAndAddonsSheets.swift in Sources */,

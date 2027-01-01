@@ -559,6 +559,11 @@ final class F50Store {
         }
     }
 
+    func tailnet(_ action: TailnetInfo.Action, host: String) async throws -> TailnetInfo.Response {
+        guard connectionState == .connected, routerHost == host else { throw F50APIError.unauthorized }
+        return try await api.tailnet(action, expectedHost: host)
+    }
+
     func setProxyMode(_ mode: ProxyMode) async {
         hapticSelectionTrigger += 1
         if connectionState != .connected {
