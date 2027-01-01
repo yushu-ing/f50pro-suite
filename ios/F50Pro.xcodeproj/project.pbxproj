@@ -16,6 +16,8 @@
 		5AC723BAA5DF651AF6FFEF7A /* ProxyConfigImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8E2611D1A0AC48CEEBCE8F4 /* ProxyConfigImporter.swift */; };
 		7A1B2C3D4E5F60718293A4B5 /* WebAdminSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F5E4D3C2B1A0987654321FE /* WebAdminSheet.swift */; };
 		816FC59DBEE3C5231E72AFDF /* SimpleBossView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43474158674D12D83D31A945 /* SimpleBossView.swift */; };
+		B859CCEED8E64D8E80FF8FCF /* UplinkSpeedCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D50683E621424254909B5833 /* UplinkSpeedCard.swift */; };
+		099FBCADD1D149F594DB2A71 /* UplinkSpeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F5A42EFA3F64BEB8C6C0DDD /* UplinkSpeed.swift */; };
 		830A250D1F809CFFCFB91989 /* DiagnosticsAndAddonsSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DF938D586377C786D81D124 /* DiagnosticsAndAddonsSheets.swift */; };
 		93717779917E6D29DF7082C1 /* SmartImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4176D08EDA2C92907649DA0 /* SmartImportSheet.swift */; };
 		B09B8AB1293FEF1FC66A9702 /* ProTabsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D72DB420290547822C533C3E /* ProTabsView.swift */; };
@@ -29,6 +31,8 @@
 		2A9221435AAEE58838841102 /* F50ProApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = F50ProApp.swift; path = Sources/App/F50ProApp.swift; sourceTree = "<group>"; };
 		419470A3D88E3EB69836C4E4 /* InteractiveSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InteractiveSheets.swift; path = Sources/Views/InteractiveSheets.swift; sourceTree = "<group>"; };
 		43474158674D12D83D31A945 /* SimpleBossView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SimpleBossView.swift; path = Sources/Views/SimpleBossView.swift; sourceTree = "<group>"; };
+		D50683E621424254909B5833 /* UplinkSpeedCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UplinkSpeedCard.swift; path = Sources/Views/UplinkSpeedCard.swift; sourceTree = "<group>"; };
+		8F5A42EFA3F64BEB8C6C0DDD /* UplinkSpeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UplinkSpeed.swift; path = Sources/Models/UplinkSpeed.swift; sourceTree = "<group>"; };
 		49D5C0D73E768118925028D7 /* F50ProAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = F50ProAPIClient.swift; path = Sources/Services/F50ProAPIClient.swift; sourceTree = "<group>"; };
 		4D67BF7189E1E6D2EF3D80A9 /* LiquidGlassKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LiquidGlassKit.swift; path = Sources/DesignSystem/LiquidGlassKit.swift; sourceTree = "<group>"; };
 		4EA0D9F748AAC036ED44C143 /* F50Pro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = F50Pro.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -77,6 +81,8 @@
 				A03EAEA30D3901BDACDE68F8 /* F50Store.swift */,
 				A19DAE313C196434CC6CBE65 /* F50DeviceTwinView.swift */,
 				43474158674D12D83D31A945 /* SimpleBossView.swift */,
+				D50683E621424254909B5833 /* UplinkSpeedCard.swift */,
+				8F5A42EFA3F64BEB8C6C0DDD /* UplinkSpeed.swift */,
 				D72DB420290547822C533C3E /* ProTabsView.swift */,
 				419470A3D88E3EB69836C4E4 /* InteractiveSheets.swift */,
 				D4176D08EDA2C92907649DA0 /* SmartImportSheet.swift */,
@@ -163,6 +169,8 @@
 				F698725745AD198E166A9038 /* F50Store.swift in Sources */,
 				3EFA4FF87286DA3CA2117084 /* F50DeviceTwinView.swift in Sources */,
 				816FC59DBEE3C5231E72AFDF /* SimpleBossView.swift in Sources */,
+				B859CCEED8E64D8E80FF8FCF /* UplinkSpeedCard.swift in Sources */,
+				099FBCADD1D149F594DB2A71 /* UplinkSpeed.swift in Sources */,
 				B09B8AB1293FEF1FC66A9702 /* ProTabsView.swift in Sources */,
 				E37B7889CA41604E3B8D8980 /* InteractiveSheets.swift in Sources */,
 				93717779917E6D29DF7082C1 /* SmartImportSheet.swift in Sources */,

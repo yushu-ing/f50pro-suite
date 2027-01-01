@@ -781,3 +781,119 @@ test("loadSMS adapts mu300dash peer/preview/status fields and loads full text vi
   assert.deepEqual(sms[2], { id: "103", sender: "未知号码", body: "无号码且拉取失败预览", dateText: "2026-12-27 10:06", unread: false });
   assert.deepEqual(sms[3], { id: "104", sender: "10010", body: "传统固件完整正文", dateText: "2026-12-27 10:07", unread: true });
 });
+
+test("Speed card defaults to collapsed and keeps its disclosure state during polling", async () => {
+  const card = webHtml.match(/<details\b([^>]*id="card-cell-speed"[^>]*)>([\s\S]*?)<\/details>/);
+  assert.ok(card);
+  assert.doesNotMatch(card[1], /\bopen\b/);
+  assert.match(card[2], /^\s*<summary[^>]*>[\s\S]*id="cell-speed-summary"[\s\S]*<\/summary>[\s\S]*id="btn-cell-speed"/);
+  const calls = [];
+  let result = {phase:"idle", current:{kind:"wifi"}, running:false};
+  const {ctx, elements} = createWebSandbox(async (_, init) => {
+    calls.push(JSON.parse(init.body).params[2]);
+    return {ok:true, json:async () => ({result:[0,result]})};
+  });
+  vm.runInContext('app.mode="live";app.sid="session";app.host="192.168.77.1"',ctx);
+  await ctx.cellSpeedRequest();
+  const panel = elements.get("card-cell-speed");
+  const summary = elements.get("cell-speed-summary");
+  assert.equal(panel.open,false);
+  assert.equal(summary.textContent,"展开测速");
+  panel.open = true;
+  result = {...result, phase:"download", running:true, progress:26};
+  await ctx.cellSpeedRequest();
+  assert.equal(panel.open,true);
+  panel.open = false;
+  result.progress = 71;
+  await ctx.cellSpeedRequest();
+  assert.equal(summary.textContent,"测速中 71%");
+  result = {...result, phase:"done", running:false, download:42, finished:Date.now()/1000};
+  await ctx.cellSpeedRequest();
+  assert.equal(panel.open,false);
+  assert.equal(summary.textContent,"查看结果");
+  assert.equal(elements.get("cell-speed-download").textContent,"42.00");
+  assert.deepEqual(calls,["status","status","status","status"]);
+});
+
+test("Cellular test reads status without traffic, confirms large tests and cancels by job ID", async () => {
+  const calls = [];
+  let result = { phase: "idle", running: false };
+  const { ctx, elements } = createWebSandbox(async (_, init) => {
+    const [, obj, method, params] = JSON.parse(init.body).params;
+    calls.push([obj, method, params]);
+    return { ok: true, json: async () => ({ result: [0, result] }) };
+  });
+  vm.runInContext('app.mode="live"; app.sid="sid";', ctx);
+  const el = id => elements.get("cell-speed-" + id);
+  await ctx.cellSpeedRequest();
+  assert.deepEqual(calls, [["f50pro-speed", "status", {}]]);
+  el("mode").value = "quick";
+  result = { phase: "download", running: true, id: "abc", mode: "quick", progress: 24, latency: 12 };
+  await ctx.toggleCellSpeed();
+  assert.deepEqual(calls.at(-1), ["f50pro-speed", "start", {mode: "quick", target: "auto"}]);
+  assert.equal(elements.get("btn-cell-speed").textContent, "停止测速");
+  assert.equal(el("fill").style.width, "24%");
+  assert.equal(el("mode").disabled, true);
+  const poll = ctx.cellSpeedRequest();
+  ctx.toggleCellSpeed();
+  await poll;
+  assert.deepEqual(calls.at(-1), ["f50pro-speed", "stop", {id: "abc"}]);
+  result = { phase: "cancelled", running: false };
+  await ctx.cellSpeedRequest();
+  assert.equal(el("mode").disabled, false);
+  assert.match(el("note").textContent, /已停止/);
+  el("mode").value = "standard";
+  el("target").value = "cu";
+  ctx.toggleCellSpeed();
+  assert.equal(calls.at(-1)[1], "status");
+  assert.match(elements.get("confirm-desc").textContent, /40 MB/);
+  result = { phase: "done", running: false, mode: "standard", finished: Date.now()/1000,
+    station: "北京联通", carrier: "中国电信", host: "example.org", download: 32.9951, upload: 1.2, latency: 29.77, band: "n78", traffic_mb: 37.12 };
+  await vm.runInContext("app.confirmAction()", ctx);
+  assert.deepEqual(calls.at(-1), ["f50pro-speed", "start", {mode: "standard", target: "cu"}]);
+  assert.equal(el("site").textContent, "北京联通");
+  assert.equal(el("site").title, "example.org");
+  assert.match(el("note").textContent, /中国电信/);
+  assert.equal(el("download").textContent, "33.00");
+  assert.equal(el("upload").textContent, "1.20");
+  assert.equal(el("latency").textContent, "29.8");
+  assert.match(el("note").textContent, /测速完成.*n78.*37.1 MB/);
+  assert.equal(elements.get("btn-cell-speed").textContent, "重新测速");
+});
+
+test("Missing optional speed service does not invalidate the router session", async () => {
+  const { ctx, elements } = createWebSandbox(async () => ({ok: true, json: async () => ({result:[6]})}));
+  vm.runInContext('app.mode="live"; app.sid="existing";', ctx);
+  await ctx.cellSpeedRequest();
+  assert.ok(elements.get("card-cell-speed").classList.contains("hidden"));
+  assert.match(elements.get("cell-speed-note").textContent, /未安装测速服务或当前账号无权限/);
+  assert.equal(vm.runInContext("app.sid", ctx), "existing");
+});
+
+test("Relay follows the current route and keeps the confirmed route across a switch", async () => {
+  const sent = [];
+  const wifi = {kind:"wifi", ssid:"Example", band:"2.4 GHz", key:"wifi-A"};
+  let result = {phase:"idle", running:false, current:wifi};
+  const {ctx, elements} = createWebSandbox(async (_, init) => {
+    sent.push(JSON.parse(init.body).params.slice(2));
+    return {ok:true, json:async () => ({result:[0,result]})};
+  });
+  vm.runInContext('app.mode="live"; app.sid="session"; app.snap.speedRoute="wifi";', ctx);
+  await ctx.cellSpeedRequest();
+  const field = id => elements.get("cell-speed-" + id);
+  assert.equal(field("heading").textContent, "Wi-Fi 中继测速");
+  assert.match(field("link").textContent, /Example.*2.4 GHz/);
+  assert.match(field("auto").textContent, /低延迟/);
+  field("mode").value = "standard";
+  ctx.toggleCellSpeed();
+  assert.match(elements.get("confirm-desc").textContent, /Wi-Fi 中继.*40 MB/);
+  assert.doesNotMatch(elements.get("confirm-desc").textContent, /SIM/);
+  vm.runInContext('app.snap.speedRoute="cell"',ctx);
+  result = {phase:"idle", running:false, current:{kind:"cell", key:"cell-B"}};
+  await ctx.cellSpeedRequest();
+  assert.equal(field("heading").textContent, "蜂窝网络测速");
+  assert.equal(field("download").textContent, "—");
+  assert.ok(sent.every(([method])=>method==="status"));
+  await vm.runInContext("app.confirmAction()",ctx);
+  assert.equal(sent.at(-1)[1].expected, "wifi-A");
+});

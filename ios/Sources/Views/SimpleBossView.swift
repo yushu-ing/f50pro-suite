@@ -303,6 +303,8 @@ struct SimpleBossView: View {
                     }
                 }
 
+                UplinkSpeedCard(store: store)
+
                 // Staged Offline Config Banner (when user pulled subscription on phone 5G!)
                 if let staged = store.stagedConfig {
                     HStack(spacing: 10) {

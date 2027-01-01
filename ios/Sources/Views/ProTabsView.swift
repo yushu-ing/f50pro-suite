@@ -610,6 +610,8 @@ struct ProNetworkTab: View {
                     .liquidGlassRounded(22)
                 }
 
+                UplinkSpeedCard(store: store)
+
                 // Route Priority Control Center 2x2 & Wi-Fi Repeater & Hotspot (Repeater capable only)
                 if store.snapshot.capabilities.supportsRepeater {
                     VStack(alignment: .leading, spacing: 10) {

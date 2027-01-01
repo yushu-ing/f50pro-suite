@@ -1,0 +1,457 @@
+#!/usr/bin/python3 -I
+"""On-demand uplink transfer test for rpcd. No daemon, client URLs or credentials."""
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import time
+import tempfile
+from collections import namedtuple
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+RUN = Path("/var/run/f50pro-speed")
+METHODS = {"status": {}, "start": {"mode": "", "target": "", "expected": ""}, "stop": {"id": ""}}
+# Four connections per direction. The server returns the received byte count.
+PRESETS = {"quick": (500, 505544, 262144), "standard": (2000, 7907740, 1572864)}
+CARRIERS = {"ct": "中国电信", "cm": "中国移动", "cu": "中国联通", "cf": "Cloudflare"}
+PLMNS = {"ct": {"46003", "46005", "46011"}, "cm": {"46000", "46002", "46004", "46007", "46008"},
+         "cu": {"46001", "46006", "46009"}}
+# Only these hosts and administrator-provided stations can be used. The UI
+# selects a provider ID, never a URL or a curl option.
+Site = namedtuple("Site", "provider name host ips", defaults=[()])
+SITES = (
+    Site("ct", "上海电信", "speedtest1.online.sh.cn", ("222.68.195.1", "222.68.195.2")),
+    Site("ct", "南京电信", "5gnanjing.speedtest.jsinfo.net", ("115.169.22.22",)),
+    Site("cm", "江苏移动", "speedtest.jsqiuying.com"),
+    Site("cm", "上海移动", "speedtest1.sh.chinamobile.com"),
+    Site("cu", "北京联通", "beijing.unicomtest.com"),
+    Site("cu", "天津联通", "speedtest3.online.tj.cn"),
+    Site("cf", "Cloudflare", "speed.cloudflare.com", ("162.159.140.220", "172.66.0.218")),
+)
+EXTRA_SITES = Path("/etc/f50pro-speed.json")
+LANES = 4
+
+
+class TestError(Exception):
+    pass
+
+
+def read(name, default=""):
+    try:
+        return (RUN / name).read_text().strip()
+    except FileNotFoundError:
+        return default
+
+
+def save(state):
+    tmp = RUN / "result.tmp"
+    tmp.write_text(json.dumps(state, ensure_ascii=False))
+    tmp.replace(RUN / "result.json")
+
+
+def endpoint():
+    # Match the kernel default, even when the preferred link is down.
+    routes = []
+    for row in Path("/proc/net/route").read_text().splitlines()[1:]:
+        data = row.split()
+        if len(data) >= 8 and data[1] == data[7] == "00000000" and int(data[3], 16) & 1:
+            routes.append((int(data[6]), data[0]))
+    if not routes:
+        raise TestError("当前没有可用的网络出口")
+    dev = min(routes, key=lambda row: row[0])[1]
+    if re.fullmatch(r"(?:phy[0-9]+-sta[0-9]+|wlan[0-9]+(?:-sta[0-9]+)?)", dev):
+        return dev, ""
+    if not re.fullmatch(r"sipa_eth[0-9]+", dev):
+        raise TestError("当前默认出口不支持测速")
+    slot = Path("/run/mu300-data-sim-actual").read_text().strip()
+    if slot not in ("0", "1"):
+        raise TestError("正在切换 SIM 卡，请稍后再试")
+    return dev, slot
+
+
+def uplink(link):
+    dev, slot = link
+    if slot:
+        return {"kind": "cell", "key": dev + ":" + slot}
+    # Confirm that this is a connected station, not the F50's own hotspot.
+    try:
+        info = subprocess.check_output(
+            ["/usr/sbin/iw", "dev", dev, "link"], timeout=1, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        raise TestError("无法读取 Wi-Fi 中继连接，请稍后重试")
+    ssid = re.search(rb"(?m)^\s*SSID: (.*)$", info)
+    freq = re.search(rb"(?m)^\s*freq: (\d+)", info)
+    if not ssid or not freq:
+        raise TestError("Wi-Fi 中继尚未连通")
+    raw = re.sub(rb"\\x([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), ssid[1])
+    ghz = "2.4 GHz" if int(freq[1]) < 4000 else "5 GHz"
+    return {"kind": "wifi", "ssid": raw.decode(errors="replace"), "band": ghz,
+            "key": dev + ":" + ghz + ":" + raw.hex()}
+
+
+def band(slot):
+    try:
+        raw = subprocess.check_output(
+            ["/bin/ubus", "-t", "2", "call", "mu300.modem", "signal", json.dumps({"slot": slot})],
+            timeout=3, stderr=subprocess.DEVNULL)
+        value = json.loads(raw)
+        number = int(value["sig"]["band"])
+        prefix = {"nr": "n", "lte": "B"}.get(value["sig_src"])
+        if prefix and number > 0:
+            return prefix + str(number)
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        pass
+    return ""
+
+
+def counter(dev, name):
+    return int(Path("/sys/class/net", dev, "statistics", name).read_text())
+
+
+def stations():
+    try:
+        entries = json.loads(EXTRA_SITES.read_text())
+    except FileNotFoundError:
+        return SITES
+    except (OSError, ValueError):
+        raise TestError("无法读取本地测速站配置")
+    if not isinstance(entries, list) or len(entries) > 6:
+        raise TestError("本地测速站应为最多 6 项的列表")
+    extra = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise TestError("本地测速站格式有误")
+        provider, name, host = (entry.get(k) for k in ("provider", "name", "host"))
+        if not (all(isinstance(x, str) for x in (provider, name, host))
+                and provider in PLMNS and 1 <= len(name) <= 16 and len(host) <= 253
+                and re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}", host)):
+            raise TestError("请检查本地测速站的运营商、名称和域名")
+        extra.append(Site(provider, name, host))
+    return tuple(extra) + SITES
+
+
+def operator(slot):
+    try:
+        raw = subprocess.check_output(
+            ["/bin/ubus", "-t", "2", "call", "mu300dash", "cells", json.dumps({"slot": slot})],
+            timeout=3, stderr=subprocess.DEVNULL)
+        plmn = str(json.loads(raw)["cell"]["operator"]["plmn"])
+        return next((k for k, v in PLMNS.items() if plmn in v), "")
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        return ""
+
+
+def resolve(site):
+    # Ask the configured resolver, reject private/benchmark/Fake-IP answers
+    # before making any HTTP request. Only built-ins have a fallback address.
+    try:
+        output = subprocess.run(["nslookup", site.host], timeout=2, capture_output=True,
+                                user=65534, group=65534, extra_groups=[]).stdout.decode(errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        output = ""
+    ips = []
+    for addr in re.findall(r"(?m)^Address(?: \d+)?:\s*([\d.]+)\s*$", output.partition("Name:")[2]):
+        try:
+            ip = ipaddress.IPv4Address(addr)
+        except ValueError:
+            continue
+        if ip.is_global and not ip.is_multicast and addr not in ips:
+            ips.append(addr)
+    return tuple(ips[:2]) or site.ips
+
+
+def request(dev, site, lane, path, limit, upload=None, probe=False):
+    # Pin one validated address. Never follow redirects or inherit proxies.
+    ip = site.ips[lane % len(site.ips)]
+    cloud = site.provider == "cf"
+    port = 443 if cloud else 8080
+    if cloud:
+        url = "https://" + site.host + ("/__up?" if upload else f"/__down?bytes={limit}&")
+    else:
+        url = f"http://{site.host}:8080/speedtest/{path}?"
+    args = ["/usr/bin/curl", "-q", "-4", "-s", "--noproxy", "*", "--interface", "if!" + dev,
+            "--resolve", f"{site.host}:{port}:{ip}", "--connect-timeout", "2" if probe else "4",
+            "--max-time", "3" if probe else "24", "--max-filesize", str(limit),
+            "-H", "Cache-Control: no-cache", "-H", "Accept-Encoding: identity", "-w",
+            "|%{http_code}|%{size_download}|%{size_upload}|%{time_connect}|%{remote_ip}"]
+    if upload:
+        args += ["-H", "Expect:", "-H", "Content-Type: application/octet-stream", "--data-binary", "@-"]
+    if cloud or (not upload and path != "latency.txt"):
+        args += ["-o", "/dev/null"]
+    args.append(url + "t=" + str(time.monotonic_ns()))
+    return subprocess.Popen(args, stdin=upload or subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, user=65534, group=65534, extra_groups=[])
+
+
+def decode(proc, site, lane, phase, size):
+    raw = proc.stdout.read(4096)
+    label = {"latency": "延迟检测", "download": "下载", "upload": "上传"}[phase]
+    if proc.wait() != 0:
+        raise TestError(label + "失败或超时，请稍后重试")
+    try:
+        body, code, down, up, delay, addr = raw.decode("ascii").rsplit("|", 5)
+        valid = code == "200" and addr == site.ips[lane % len(site.ips)]
+        cloud = site.provider == "cf"
+        if phase == "latency":
+            if valid and (int(down) == size if cloud else body.strip() == "test=test"):
+                return float(delay) * 1000
+        elif phase == "download":
+            if valid and int(down) == size:
+                return size
+        elif valid and int(up) == size and (cloud or body.strip() == f"size={size}"):
+            return size
+    except (ValueError, UnicodeError):
+        pass
+    raise TestError(label + "结果不完整，请重试")
+
+
+def probe_once(state, link, site, stream=None):
+    path = "upload.php" if stream else "latency.txt"
+    with request(link[0], site, 0, path, 1024, stream, probe=True) as proc:
+        try:
+            while proc.poll() is None:
+                check(state, link)
+                time.sleep(0.05)
+            return decode(proc, site, 0, "upload" if stream else "latency", 1024)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def probe(state, link, site):
+    check(state, link)
+    for ip in resolve(site):
+        candidate = site._replace(ips=(ip,))
+        try:
+            delay = probe_once(state, link, candidate)
+            with tempfile.TemporaryFile(dir=RUN) as stream:
+                stream.write(b"content1=" + os.urandom(1015))
+                stream.seek(0)
+                probe_once(state, link, candidate, stream)
+            return candidate, delay
+        except TestError:
+            check(state, link)
+    return None
+
+
+def select_site(state, link, carrier):
+    target = state["target"]
+    sites = stations()
+    if target != "auto":
+        groups = [[s for s in sites if s.provider == target]]
+    else:
+        groups = [[s for s in sites if s.provider == carrier],
+                  [s for s in sites if s.provider != carrier and s.provider != "cf"],
+                  [s for s in sites if s.provider == "cf"]]
+    for group in groups:
+        if not group:
+            continue
+        check(state, link)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = pool.map(lambda site: probe(state, link, site), group)
+            valid = [item for item in results if item]
+        if valid:
+            return min(valid, key=lambda item: item[1])
+    if target == "auto":
+        raise TestError("没有可用测速站，请检查上网连接或完成 Wi-Fi 认证")
+    raise TestError(CARRIERS[target] + "测速站暂不可用，请换站或选择自动")
+
+
+def check(state, link, verify_wifi=False):
+    if read("stop") == state["id"]:
+        raise InterruptedError
+    if endpoint() != link or (verify_wifi and not link[1] and uplink(link) != state["current"]):
+        raise TestError("测速出口已变化，已停止，请重新测速")
+
+
+def transfer(state, link, site, size, path, phase, offset, total):
+    from contextlib import ExitStack
+    dev = link[0]
+    tx = phase == "upload"
+    stat = "tx_bytes" if tx else "rx_bytes"
+    check(state, link, verify_wifi=True)
+    state.update(phase=phase, progress=round(offset * 100 / total))
+    save(state)
+    with ExitStack() as stack:
+        streams = [None] * LANES
+        if tx:
+            # Independent file positions for curl, random content in tmpfs only.
+            data = b"content1=" + os.urandom(size - 9)
+            for i in range(LANES):
+                streams[i] = stack.enter_context(tempfile.TemporaryFile(dir=RUN))
+                streams[i].write(data)
+                streams[i].seek(0)
+        base = counter(dev, stat)
+        procs = []
+        start = time.monotonic()
+        try:
+            for i in range(LANES):
+                procs.append(request(dev, site, i, path, 1024 if tx else size, streams[i]))
+            pending = set(range(LANES))
+            last_save = start
+            while pending:
+                check(state, link)
+                for i in list(pending):
+                    if procs[i].poll() is not None:
+                        decode(procs[i], site, i, phase, size)
+                        pending.remove(i)
+                now = time.monotonic()
+                if not pending:
+                    break
+                if now - start > 26:
+                    raise TestError("测速超时，请稍后重试")
+                if now - last_save >= 0.35:
+                    # Interface counters drive the progress indicator only.
+                    approx = max(0, min(counter(dev, stat) - base, size * LANES))
+                    state["progress"] = min(99, int((offset + approx) * 100 / total))
+                    save(state)
+                    last_save = now
+                time.sleep(0.015)
+            elapsed = now - start
+        finally:
+            for proc in procs:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+                proc.stdout.close()
+    return elapsed
+
+
+def mbps(size, duration):
+    return round(size * LANES * 8 / duration / 1_000_000, 2)
+
+
+def upload(state, link, site, down, limit, total):
+    # Start with bounded requests, then size the second round from confirmed
+    # throughput. A slow uplink should not have to push the whole preset.
+    first = 65536
+    duration = transfer(state, link, site, first, "upload.php", "upload", down * LANES, total)
+    state["upload"] = mbps(first, duration)
+    if duration >= 1.5:
+        return
+    more = min(limit - first, int(first * 2 / duration))
+    duration += transfer(state, link, site, more, "upload.php", "upload", (down + first) * LANES, total)
+    state["upload"] = mbps(first + more, duration)
+
+
+def measure(state, link):
+    dev, slot = link
+    width, down, up = PRESETS[state["mode"]]
+    total = LANES * (down + up)
+    start_bytes = counter(dev, "rx_bytes") + counter(dev, "tx_bytes")
+    try:
+        check(state, link, verify_wifi=True)
+        # The SIM's network and NR/LTE band do not describe the Wi-Fi uplink.
+        carrier = operator(slot) if slot else ""
+        state.update(phase="selecting", carrier=CARRIERS.get(carrier, ""),
+                     band=band(slot) if slot else state["current"]["band"])
+        save(state)
+        site, first = select_site(state, link, carrier)
+        state.update(phase="latency", station=site.name, host=site.host, provider=site.provider)
+        save(state)
+        delays = [first]
+        for _ in range(2):
+            check(state, link)
+            try:
+                delays.append(probe_once(state, link, site))
+            except TestError:
+                check(state, link)
+        state["latency"] = round(statistics.median(delays), 1)
+        duration = transfer(state, link, site, down, f"random{width}x{width}.jpg", "download", 0, total)
+        state["download"] = mbps(down, duration)
+        upload(state, link, site, down, up, total)
+        check(state, link)
+        last = band(slot) if slot else ""
+        check(state, link, verify_wifi=True)
+        if last and state["band"] != last:
+            state["band"] = " → ".join(filter(None, (state["band"], last)))
+        state.update(phase="done", progress=100)
+    finally:
+        used = counter(dev, "rx_bytes") + counter(dev, "tx_bytes") - start_bytes
+        state["traffic_mb"] = round(max(0, used) / 1_000_000, 2)
+
+
+def worker():
+    state = json.loads(read("result.json"))
+    try:
+        measure(state, (state["device"], state["slot"]))
+    except InterruptedError:
+        state.update(phase="cancelled")
+    except TestError as exc:
+        state.update(phase="error", message=str(exc))
+    except Exception:
+        state.update(phase="error", message="测速中断，请检查上网连接")
+    state.update(running=False, finished=int(time.time()))
+    save(state)
+
+
+def rpc(method, params):
+    RUN.mkdir(mode=0o700, exist_ok=True)
+    with (RUN / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            busy = False
+        except BlockingIOError:
+            busy = True
+        state = json.loads(read("result.json", '{"phase":"idle","running":false}'))
+        if state.get("running") and not busy:
+            state.update(phase="error", running=False, message="测速进程已退出，请重试")
+            save(state)
+        if method == "stop" and busy and state.get("running") and params.get("id") == state["id"]:
+            (RUN / "stop").write_text(state["id"])
+        if state.get("running"):
+            return state
+        if method == "start" and busy:
+            raise TestError("服务正忙，请稍后重试")
+        if method == "start":
+            mode = params.get("mode")
+            if mode not in PRESETS:
+                raise TestError("请选择测速档位")
+            target = params.get("target", "auto")
+            if target != "auto" and target not in CARRIERS:
+                raise TestError("请选择有效的测速站")
+        try:
+            link = endpoint()
+            current = uplink(link)
+        except (TestError, OSError) as exc:
+            message = str(exc) if isinstance(exc, TestError) else "网络出口暂不可用"
+            return dict(phase="idle", running=False, current={"kind": "none"}, message=message)
+        if method == "start":
+            # A Wi-Fi confirmation must never authorize a later SIM transfer.
+            if params.get("expected", current["key"]) != current["key"]:
+                return dict(phase="error", running=False, current=current,
+                            message="出口已切换，请确认当前线路后再测速")
+            dev, slot = link
+            state = dict(id=os.urandom(8).hex(), mode=mode, target=target, current=current, device=dev, slot=slot,
+                         phase="starting", running=True, progress=0, started=int(time.time()))
+            save(state)
+            # Child inherits this exact file description, so the kernel releases
+            # the single-job lock on exit even after an unexpected interruption.
+            subprocess.Popen([sys.executable, "-I", __file__, "worker"], pass_fds=(lock.fileno(),),
+                             start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Do not present an old SIM or a different SSID's sample as current.
+        if state.get("current") != current:
+            return dict(phase="idle", running=False, current=current)
+        return state
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    if sys.argv[1:] == ["list"]:
+        print(json.dumps(METHODS))
+    elif sys.argv[1:] == ["worker"]:
+        worker()
+    elif len(sys.argv) == 3 and sys.argv[1] == "call" and sys.argv[2] in METHODS:
+        try:
+            result = rpc(sys.argv[2], json.load(sys.stdin))
+        except TestError as exc:
+            result = dict(phase="error", running=False, message=str(exc))
+        except (OSError, ValueError, TypeError):
+            result = dict(phase="error", running=False, message="测速服务不可用")
+        print(json.dumps(result, ensure_ascii=False))

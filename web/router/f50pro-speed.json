@@ -1,0 +1,7 @@
+{
+  "f50pro-speed": {
+    "description": "F50 Pro 上网出口测速",
+    "read": { "ubus": { "f50pro-speed": ["status"] } },
+    "write": { "ubus": { "f50pro-speed": ["start", "stop"] } }
+  }
+}

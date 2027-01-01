@@ -168,6 +168,13 @@ actor F50ProAPIClient {
         return [:]
     }
 
+    func uplinkSpeed(_ action: UplinkSpeed.Action) async throws -> UplinkSpeed {
+        let request = action.request
+        let reply = try await ubusCall(object: "f50pro-speed", method: request.method,
+                                       params: request.params, retryAuth: false)
+        return try UplinkSpeed.decode(JSONSerialization.data(withJSONObject: reply))
+    }
+
     private func ubusCallBox(object: String, method: String, params: [String: Any] = [:], retryAuth: Bool = true, fast: Bool = false) async throws -> JSONBox {
         JSONBox(dict: try await ubusCall(object: object, method: method, params: params, retryAuth: retryAuth, fast: fast))
     }

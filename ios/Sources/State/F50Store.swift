@@ -576,6 +576,11 @@ final class F50Store {
         }
     }
 
+    func uplinkSpeed(_ action: UplinkSpeed.Action) async throws -> UplinkSpeed {
+        guard connectionState == .connected else { throw F50APIError.unauthorized }
+        return try await api.uplinkSpeed(action)
+    }
+
     func refreshProxies() async {
         guard connectionState == .connected else { return }
         do {
